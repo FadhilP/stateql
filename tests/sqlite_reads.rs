@@ -383,7 +383,10 @@ fn caps_overflow_deletes_the_partial_result_file() {
         &query_json("SELECT missing_column FROM users"),
         Code::QueryFailed,
     );
-    assert_eq!(error.hint.as_deref(), Some("stql describe users"));
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("columns of users: id, name, status, score, avatar")
+    );
     assert_eq!(result_files(&home), 0);
 }
 
@@ -718,7 +721,7 @@ fn a_missing_table_error_names_the_closest_table() {
 }
 
 #[test]
-fn a_missing_column_error_names_the_tables_but_not_the_ctes() {
+fn a_missing_column_error_lists_the_columns_of_the_tables_but_not_of_the_ctes() {
     let (home, target) = setup();
     let engine = home.engine();
     let mut session = engine.session("t").unwrap();
@@ -731,7 +734,7 @@ fn a_missing_column_error_names_the_tables_but_not_the_ctes() {
     );
     assert_eq!(
         error.hint.as_deref(),
-        Some("stql describe TABLE, where TABLE is one of: users, audit")
+        Some("columns of users: id, name, status, score, avatar; audit: id, note")
     );
 }
 

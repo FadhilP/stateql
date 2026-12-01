@@ -38,7 +38,7 @@ pub struct MysqlDriver {
 impl MysqlDriver {
     pub fn open(target: &str, read_only: bool, deadline: Instant) -> Result<MysqlDriver> {
         let (url, tls) = split_ssl_mode(target)?;
-        let opts = Opts::from_url(&url).map_err(super::connection_failed)?;
+        let opts = Opts::from_url(&url).map_err(super::invalid_url)?;
         let tls = ssl_opts(tls, opts.get_ssl_opts())?;
         let timeout = remaining(deadline)?;
         let mut setup = "SET time_zone = '+00:00'".to_string();

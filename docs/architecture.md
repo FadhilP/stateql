@@ -121,7 +121,7 @@ Because the row is `pending` before the write runs, a crash, a kill, or the watc
 
 ## Deadlines
 
-Each command has a deadline (`--timeout-ms`, default 30 s). Drivers pass it to the database:
+Each command has a deadline (`--timeout-ms`, default 30 s). The CLI refuses a deadline above 120 s without `--allow-long-timeout`, because agents raised it without approval. Drivers pass it to the database:
 
 | Backend | Mechanism |
 |---|---|

@@ -79,7 +79,13 @@ impl PostgresDriver {
     pub fn open(url: &str, read_only: bool, deadline: Instant) -> Result<PostgresDriver> {
         let (url, tls) = split_ssl_mode(url)?;
         let tls = tls_config(&tls)?;
-        let mut config: Config = url.parse().map_err(super::connection_failed)?;
+        // The postgres error text hides the cause, for example the name of an unknown option.
+        let mut config: Config = url.parse().map_err(|error: postgres::Error| {
+            match std::error::Error::source(&error) {
+                Some(cause) => super::invalid_url(format!("{error}: {cause}")),
+                None => super::invalid_url(error),
+            }
+        })?;
         config.connect_timeout(remaining(deadline)?);
         let client = match tls {
             None => config.ssl_mode(SslMode::Disable).connect(NoTls),

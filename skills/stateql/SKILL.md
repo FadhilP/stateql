@@ -15,16 +15,19 @@ install it yourself.
 
 ## Rules
 
-1. Set a session one time for each task: `export STQL_SESSION=<short-task-name>`
-   (PowerShell: `$env:STQL_SESSION = "<name>"`). If you do not, all tasks share
+1. Use one session name for each task. Many agent shells do not keep variables
+   between commands, so put the name before each command:
+   `STQL_SESSION=<short-task-name> stql ...` (PowerShell:
+   `$env:STQL_SESSION = "<name>"; stql ...`). If you do not, all tasks share
    the `default` session.
 2. Connect read-only (the default). Use `--read-write` only when the user asked
    for a change.
 3. Do not cut the output with `head`, `head -c`, or `cut -c`. That makes the
    JSON invalid. Use `--preview-rows`, `--max-bytes` (on `query`, `rows`, and
    `filter`), or `--columns` (on `rows`). `describe` has no `--max-bytes`.
-4. Do not add `--allow-destructive`, `--allow-unbounded`, or `--replay` unless
-   the user approved that operation. These flags are approvals, not fixes.
+4. Do not add `--allow-destructive`, `--allow-unbounded`, `--replay`, or
+   `--allow-long-timeout` unless the user approved that operation. These flags
+   are approvals, not fixes.
 5. Do not put a password in a command. `stql` rejects a URL that contains a
    password (`PERMISSION_DENIED`). Use an environment variable with `--env`, or
    a profile.
@@ -33,8 +36,9 @@ install it yourself.
 8. Protect shared databases. Read the `note` of a profile (`stql profile list`)
    before you use it, and obey it. On a large table, filter on an indexed
    column (see `describe`) and a short time range, and check the plan with
-   `EXPLAIN` first. If a query passes its deadline, make it smaller. Do not
-   raise `--timeout-ms` above 120000 unless the user agrees.
+   `EXPLAIN` first. If a query passes its deadline, make it smaller. `stql`
+   refuses `--timeout-ms` above 120000 without `--allow-long-timeout` (see
+   rule 4). Do not run many slow queries at the same time.
 
 ## Connect
 
@@ -56,7 +60,9 @@ Profiles are in `profiles.toml` in the `stql` home directory.
 
 - `stql profile add <name> --env VAR`: the full URL stays in the variable. Add
   `--env-file PATH` (for example `.env`) when the variable is in a file. The
-  environment wins. Do not source the file yourself.
+  environment wins. Do not source or read the file yourself, and do not put
+  its URL in a command. `connect --env` has no `--env-file`, so use a profile
+  for a variable in a file.
 - `stql profile add <name> '<URL without password>' --ask-password`: the user
   types the password in a dialog. The password goes to the OS keyring. You do
   not see it. Use this command only when the user asks for it.
@@ -123,7 +129,7 @@ Notes for `filter`:
   `CAST(column AS REAL)` to compare them as numbers.
 
 `query --preview-rows N` and `filter --preview-rows N` (0 to 200, default 20)
-set the preview size.
+set the preview size (`--limit N` is the same option).
 `query --as NAME` gives the result a name. Use the name in place of the handle.
 
 `query`, `rows`, and `filter` also take these options. They change only the
@@ -225,7 +231,8 @@ Retry only when `retryable` is `true`, and at most one time. `executed` is
 `false` (nothing ran), `true`, or `"unknown"`. Read `hint` first. For a missing
 table, it names the closest table or view when one is near
 (`did you mean users? ...`). For a missing column, it gives the database
-suggestion, or the `describe` command for the tables of the statement.
+suggestion, or the column names of the tables of the statement. For a wrong
+argument, it gives the usage and the options of the command.
 
 | Code (exit) | What to do |
 | --- | --- |
@@ -233,7 +240,7 @@ suggestion, or the `describe` command for the tables of the statement.
 | `CONNECTION_FAILED`, `NOT_CONNECTED` (3) | Check `stql status`, the URL variable, and the network. `hint` lists the saved profiles. If the server does not answer, tell the user. Do not retry in a loop. |
 | `CREDENTIAL_MISSING`, `CREDENTIAL_MISMATCH` (3) | The saved password is missing, or it is for a different host or user. Tell the user. |
 | `QUERY_FAILED` (4) | Read the database message (missing table, type error). |
-| `DEADLINE_EXCEEDED` (4) | The default limit is 30000 ms. Make the query smaller first: an indexed filter, a shorter range, or `EXPLAIN` to find the slow part. Raise `--timeout-ms` only after that (see rule 8). |
+| `DEADLINE_EXCEEDED` (4) | The default limit is 30000 ms. Make the query smaller first: an indexed filter, a shorter range, or `EXPLAIN` to find the slow part. Raise `--timeout-ms` only after that (see rule 8). Do not run the same statement again. |
 | `READ_ONLY` (5) | `query` runs only reads; use `exec`. On a read-only connection, ask the user before you connect with `--read-write`. |
 | `UNBOUNDED_MUTATION`, `DESTRUCTIVE_OPERATION` (5) | Show the statement to the user. Add the flag in `hint` only after approval. |
 | `OUTCOME_UNKNOWN` (6) | The write may have run. Query the data first. See [reference/writes.md](reference/writes.md). |

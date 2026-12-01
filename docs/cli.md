@@ -32,7 +32,8 @@ stql help        [COMMAND]
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--timeout-ms <MS>` | `30000` | Deadline of each command. In `pipe`, the deadline of each line. |
+| `--timeout-ms <MS>` | `30000` | Deadline of each command. In `pipe`, the deadline of each line. A value above `120000` is `INVALID_COMMAND` without `--allow-long-timeout`. |
+| `--allow-long-timeout` | off | Approval for a `--timeout-ms` above `120000`. Only after the user approved it. |
 | `--text` | off | Print a table for people instead of JSON. Do not parse it. |
 | `-p`, `--profile <NAME>` | — | Connect this session to the profile first, unless it is already connected to it. When it connects, the profile note is the `notice` of the response. Does not work with `profile`, or with `connect TARGET`. |
 
@@ -59,7 +60,8 @@ The home directory is `%LOCALAPPDATA%\stql` on Windows, and `$XDG_DATA_HOME/stql
 | a profile name | The saved profile. A profile name wins over a file path of the same name. |
 
 - A URL in a command must not contain a password or a token. `stql` refuses it with `PERMISSION_DENIED`. Use `--env VAR` or a profile.
-- `--env VAR` reads the full URL from the variable when it connects. The session stores only the variable name.
+- `--env VAR` reads the full URL from the variable when it connects. The session stores only the variable name. For a variable in a dotenv file, save a profile with `--env VAR --env-file PATH`.
+- A URL that the database driver cannot read (for example an option that it does not know, such as `?schema=public`) is `INVALID_COMMAND`. The message names the cause.
 - A new connection is read-only. A profile uses the mode it was saved with. `--read-write` and `--read-only` override it.
 - TLS options for PostgreSQL and MySQL: see the TLS table in [SKILL.md](../skills/stateql/SKILL.md#connect).
 
@@ -126,7 +128,7 @@ Runs one read, stores the full result, and returns a preview. The statement is S
 | `--param V` | — | Bind a string. Repeat for more. |
 | `--params JSON` | — | Bind typed values from a JSON array. Cannot be used with `--param`. |
 | `--as NAME` | — | Name the result. A later result with the same name replaces it. The name must not look like a handle. |
-| `--preview-rows N` | `20` | Rows in the preview. Max 200; a larger value is `INVALID_COMMAND`. |
+| `--preview-rows N` | `20` | Rows in the preview. Max 200; a larger value is `INVALID_COMMAND`. `--limit N` is the same option, also on `filter`. |
 | `--max-rows N` | `100000` | Row cap of the stored result. A result is also limited to 64 MiB. Over a cap: `RESULT_TOO_LARGE`. |
 
 Placeholders are native: `$1` for PostgreSQL, `?` for SQLite and MySQL. `query` refuses a statement that is not a read with `READ_ONLY` (hint: `use exec`).
@@ -213,10 +215,11 @@ These backends take JSON commands in `query` and `exec`, not SQL. Values go in t
 {"ok":false,"error":{"code":"ROW_COUNT_MISMATCH","message":"...","retryable":false,"executed":false,"hint":"...","actual_rows":3}}
 ```
 
-- `retryable` is `true` only for `CONNECTION_FAILED` and `DEADLINE_EXCEEDED`.
+- `retryable` is `true` only for `CONNECTION_FAILED`.
 - `executed` is `false` (nothing ran), `true`, or `"unknown"`.
 - Optional fields: `hint`, `previous_operation` (the write handle of an earlier identical write), `actual_rows`, `notice`.
-- When `query` names a table that does not exist, `hint` names the closest table or view when one is near: `did you mean users? (stql objects --search TEXT)`. When `query` names a column that does not exist and the database gives no suggestion, `hint` gives the `stql describe` command for the tables of the statement (CTE names left out).
+- When `query` names a table that does not exist, `hint` names the closest table or view when one is near: `did you mean users? (stql objects --search TEXT)`. When `query` names a column that does not exist and the database gives no suggestion, `hint` lists the columns of the tables of the statement (CTE names left out): `columns of users: id, name; audit: id, note`. With more than 3 tables, or when the columns cannot be read, it gives the `stql describe` command for those tables.
+- For a command line that `stql` cannot read, `hint` gives the usage of the command and its options (`usage: stql export [OPTIONS] --output <FILE> <HANDLE>; options: --output --format --columns`). For an unknown command, it lists the commands.
 
 | Exit | Codes |
 |---|---|

@@ -436,9 +436,7 @@ pub struct RedisDriver {
 
 impl RedisDriver {
     pub fn open(target: &str, deadline: Instant) -> Result<RedisDriver> {
-        let info = target
-            .into_connection_info()
-            .map_err(super::connection_failed)?;
+        let info = target.into_connection_info().map_err(super::invalid_url)?;
         // Without a password or database, the library name would be the only setup round trip.
         let settings = info.redis_settings().clone().set_skip_set_lib_name();
         let client = redis::Client::open(info.set_redis_settings(settings))

@@ -127,7 +127,9 @@ pub fn env_value(var: &str, env_file: Option<&str>) -> Result<String> {
             Code::CredentialMissing,
             format!("The environment variable {var} is not set{place}."),
         )
-        .with_hint("export the full database URL in it")
+        .with_hint(format!(
+            "set {var} to the full database URL; when a file such as .env sets it, do not read the file: stql profile add NAME --env {var} --env-file PATH, then stql connect NAME"
+        ))
     };
     let Some(path) = env_file else {
         return Err(missing(String::new()));

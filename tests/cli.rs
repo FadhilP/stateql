@@ -76,7 +76,17 @@ fn parse_errors_drop_clap_tips_and_name_the_replacement_of_removed_names() {
         (
             &["describe", "plan", "--bogus"][..],
             "unexpected argument '--bogus' found",
-            "stql help",
+            "usage: stql describe <NAME>",
+        ),
+        (
+            &["export", "rabc123", "rows.csv"][..],
+            "unexpected argument 'rows.csv' found",
+            "usage: stql export [OPTIONS] --output <FILE> <HANDLE>; options: --output --format --columns",
+        ),
+        (
+            &["conn", "list"][..],
+            "unrecognized subcommand 'conn'",
+            "commands: connect, disconnect, status, profile, query, exec, receipt, rows, filter, summarize, export, objects, describe, history, purge, doctor, pipe",
         ),
     ];
     for (args, message, hint) in cases {
@@ -90,6 +100,63 @@ fn parse_errors_drop_clap_tips_and_name_the_replacement_of_removed_names() {
         );
         assert_eq!(line["error"]["hint"], serde_json::json!(hint), "{args:?}");
     }
+}
+
+#[test]
+fn a_timeout_above_two_minutes_needs_the_approval_flag() {
+    let home = Home::new();
+    let refused = stql(
+        &home,
+        &["--timeout-ms", "120001", "query", "SELECT 1"],
+        None,
+    );
+    assert_eq!(refused.status.code(), Some(2));
+    let line: serde_json::Value = serde_json::from_str(&stdout(&refused)).unwrap();
+    assert_eq!(
+        line["error"]["message"],
+        serde_json::json!("--timeout-ms above 120000 needs --allow-long-timeout.")
+    );
+    for args in [
+        &["--timeout-ms", "120000", "query", "SELECT 1"][..],
+        &[
+            "--timeout-ms",
+            "120001",
+            "--allow-long-timeout",
+            "query",
+            "SELECT 1",
+        ][..],
+    ] {
+        let passed = stql(&home, args, None);
+        assert!(stdout(&passed).contains("NOT_CONNECTED"), "{args:?}");
+    }
+}
+
+#[test]
+fn a_url_with_an_unknown_option_is_an_invalid_command_that_names_the_option() {
+    let home = Home::new();
+    let output = stql(
+        &home,
+        &["connect", "postgresql://app@127.0.0.1:1/app?schema=public"],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let line: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let message = line["error"]["message"].as_str().unwrap();
+    assert!(message.contains("schema"), "{message}");
+    assert_eq!(line["error"]["retryable"], serde_json::json!(false));
+}
+
+#[test]
+fn query_takes_limit_as_another_name_of_preview_rows() {
+    let home = connected_home();
+    let output = stql(
+        &home,
+        &["query", "SELECT id FROM users", "--limit", "2"],
+        None,
+    );
+    let line: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(line["rows"], serde_json::json!([[1], [2]]));
+    assert_eq!(line["next_offset"], serde_json::json!(2));
 }
 
 #[test]

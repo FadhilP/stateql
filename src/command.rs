@@ -8,7 +8,8 @@ use serde_json::Value;
 #[command(
     name = "stql",
     version,
-    about = "Run a database query once, keep the result, and work from a handle."
+    about = "Run a database query once, keep the result, and work from a handle.",
+    after_help = AFTER_HELP
 )]
 pub struct Cli {
     #[arg(
@@ -18,6 +19,12 @@ pub struct Cli {
         help = "Deadline for each command in milliseconds"
     )]
     pub timeout_ms: u64,
+    #[arg(
+        long,
+        global = true,
+        help = "Allow --timeout-ms above 120000 (only after the user approved it)"
+    )]
+    pub allow_long_timeout: bool,
     #[arg(
         long,
         global = true,
@@ -35,6 +42,16 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
 }
+
+const AFTER_HELP: &str = "\
+Read workflow: objects table --search TEXT, then describe NAME, then query 'SQL'.
+  - query returns a preview, the full row count (total), and a handle. For more rows, use
+    rows HANDLE --offset N. Do not run the query again.
+  - Set STQL_SESSION=<task-name> before each command, so that tasks do not share results.
+  - After DEADLINE_EXCEEDED, make the query smaller (an indexed filter or a shorter range;
+    check with EXPLAIN). Do not raise --timeout-ms first.
+  - Do not put a password in a command. Use connect --env VAR, or a profile.
+  - Add an --allow-... option only after the user approved that operation.";
 
 const CELL_HELP: &str = "Characters of a text cell before it is cut in this output (default 200)";
 const BYTES_HELP: &str = "Drop rows from the end of the page until the JSON line fits in N bytes";
@@ -74,7 +91,7 @@ pub enum Command {
             long,
             value_name = "VAR",
             conflicts_with = "target",
-            help = "Read the full URL from this environment variable"
+            help = "Read the full URL from this environment variable (for a variable in a file: profile add NAME --env VAR --env-file PATH)"
         )]
         env: Option<String>,
         #[arg(long, help = "Allow writes (the default is read-only)")]
@@ -130,7 +147,12 @@ pub enum Command {
         #[arg(long = "as", value_name = "NAME", help = "Name the result")]
         #[serde(rename = "as")]
         name: Option<String>,
-        #[arg(long, value_name = "N", help = "Rows in the preview (default 20)")]
+        #[arg(
+            long,
+            alias = "limit",
+            value_name = "N",
+            help = "Rows in the preview (default 20, max 200)"
+        )]
         preview_rows: Option<u64>,
         #[arg(
             long,
@@ -197,13 +219,21 @@ pub enum Command {
         expect_rows: Option<u64>,
     },
     #[command(about = "Show the receipt of a write")]
-    Receipt { handle: String },
+    Receipt {
+        #[arg(help = "Write handle")]
+        handle: String,
+    },
     #[command(about = "Page a stored result (--limit 0 returns only metadata)")]
     Rows {
+        #[arg(help = "Result handle or name")]
         handle: String,
-        #[arg(long)]
+        #[arg(long, value_name = "N", help = "First row of the page (default 0)")]
         offset: Option<u64>,
-        #[arg(long)]
+        #[arg(
+            long,
+            value_name = "N",
+            help = "Rows in the page (default 20, max 1000)"
+        )]
         limit: Option<u64>,
         #[arg(long, value_name = "A,B", help = "Comma-separated column names")]
         columns: Option<String>,
@@ -214,7 +244,9 @@ pub enum Command {
     },
     #[command(about = "Make a new result from the rows that match a SQLite predicate")]
     Filter {
+        #[arg(help = "Result handle or name")]
         handle: String,
+        #[arg(help = "SQLite predicate with ? placeholders")]
         predicate: String,
         #[arg(
             long,
@@ -228,7 +260,12 @@ pub enum Command {
         #[arg(long = "as", value_name = "NAME", help = "Name the new result")]
         #[serde(rename = "as")]
         name: Option<String>,
-        #[arg(long, value_name = "N", help = "Rows in the preview (default 20)")]
+        #[arg(
+            long,
+            alias = "limit",
+            value_name = "N",
+            help = "Rows in the preview (default 20, max 200)"
+        )]
         preview_rows: Option<u64>,
         #[arg(long, value_name = "N", help = CELL_HELP)]
         max_cell_characters: Option<usize>,
@@ -236,32 +273,50 @@ pub enum Command {
         max_bytes: Option<usize>,
     },
     #[command(about = "Show type, nulls, distinct values, min, and max per column")]
-    Summarize { handle: String },
+    Summarize {
+        #[arg(help = "Result handle or name")]
+        handle: String,
+    },
     #[command(about = "Write a stored result to a new file")]
     Export {
+        #[arg(help = "Result handle or name")]
         handle: String,
-        #[arg(long)]
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "New file to write (an existing file is an error)"
+        )]
         output: PathBuf,
-        #[arg(long, value_enum)]
+        #[arg(long, value_enum, help = "Default: from the file extension")]
         format: Option<ExportFormat>,
         #[arg(long, value_name = "A,B", help = "Comma-separated column names")]
         columns: Option<String>,
     },
     #[command(about = "List database objects")]
     Objects {
+        #[arg(
+            help = "table, view, index, trigger, function, or enum; MongoDB collection or view; Redis key"
+        )]
         kind: Option<String>,
-        #[arg(long)]
+        #[arg(long, value_name = "TEXT", help = "Part of the object name")]
         search: Option<String>,
-        #[arg(long)]
+        #[arg(
+            long,
+            value_name = "N",
+            help = "Objects in the page (default 100, max 1000)"
+        )]
         limit: Option<u64>,
-        #[arg(long)]
+        #[arg(long, help = "The next_cursor of the page before")]
         cursor: Option<String>,
     },
     #[command(about = "Show columns, keys, indexes, and DDL of one object")]
-    Describe { name: String },
+    Describe {
+        #[arg(help = "Table, view, or other object name")]
+        name: String,
+    },
     #[command(about = "Show the history of this session")]
     History {
-        #[arg(long)]
+        #[arg(long, value_name = "N", help = "Entries (default 20, max 1000)")]
         limit: Option<u64>,
     },
     #[command(about = "Delete stored results (default: this session)")]
@@ -285,11 +340,20 @@ pub enum Command {
     #[command(about = "Run one JSON command per stdin line on one connection")]
     #[serde(skip)]
     Pipe {
-        #[arg(long, conflicts_with = "atomic")]
+        #[arg(
+            long,
+            conflicts_with = "atomic",
+            help = "Run the lines after an error too"
+        )]
         continue_on_error: bool,
         #[arg(long, help = "Run all lines in one transaction")]
         atomic: bool,
-        #[arg(long, value_enum, requires = "atomic")]
+        #[arg(
+            long,
+            value_enum,
+            requires = "atomic",
+            help = "Isolation level of the transaction"
+        )]
         isolation: Option<Isolation>,
     },
 }

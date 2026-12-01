@@ -43,7 +43,7 @@ impl Code {
     }
 
     fn retryable(self) -> bool {
-        matches!(self, Code::ConnectionFailed | Code::DeadlineExceeded)
+        self == Code::ConnectionFailed
     }
 }
 

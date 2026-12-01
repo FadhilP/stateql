@@ -33,6 +33,8 @@ const DEFAULT_PREVIEW_ROWS: u64 = 20;
 const MAX_PREVIEW_ROWS: u64 = 200;
 const MAX_PAGE_ROWS: u64 = 1000;
 const STMT_HEAD_BYTES: usize = 4096;
+// A join of more tables would make the missing-column hint longer than a describe call.
+const MAX_HINT_TABLES: usize = 3;
 const WATCHDOG_GRACE: Duration = Duration::from_secs(2);
 
 static WATCHDOG: Mutex<Option<(Instant, Duration)>> = Mutex::new(None);
@@ -543,12 +545,61 @@ impl Session<'_> {
         let next_cursor = match connection.driver.read(stmt, &mut sink, deadline) {
             Ok(next_cursor) => next_cursor,
             Err(error) => {
-                let error = with_column_tables(error, backend, &stmt.text);
+                let error = self.with_column_names(error, backend, &stmt.text, deadline);
                 return Err(self.with_table_suggestion(error, deadline));
             }
         };
         let source = connection.identity.clone();
         self.store_result(sink, id, name, source, next_cursor, limits)
+    }
+
+    // The database does not name the table of a missing column, so the hint lists the columns
+    // of the tables of the statement. When they cannot be read, it names the tables.
+    fn with_column_names(
+        &mut self,
+        error: Error,
+        backend: Backend,
+        sql: &str,
+        deadline: Instant,
+    ) -> Error {
+        if error.hint.as_deref() != Some(driver::MISSING_COLUMN_HINT) {
+            return error;
+        }
+        let Some(dialect) = sql_dialect(backend) else {
+            return error;
+        };
+        let tables = guard::table_names(dialect, sql);
+        let columns = self.column_lists(&tables, deadline);
+        match (columns.as_slice(), tables.as_slice()) {
+            ([], []) => error,
+            ([], [table]) => error.with_hint(format!("stql describe {table}")),
+            ([], _) => error.with_hint(format!(
+                "stql describe TABLE, where TABLE is one of: {}",
+                tables.join(", ")
+            )),
+            _ => error.with_hint(format!("columns of {}", columns.join("; "))),
+        }
+    }
+
+    fn column_lists(&mut self, tables: &[String], deadline: Instant) -> Vec<String> {
+        if self.atomic.is_some() || tables.len() > MAX_HINT_TABLES {
+            return Vec::new();
+        }
+        let Some(connection) = self.connection.as_mut() else {
+            return Vec::new();
+        };
+        tables
+            .iter()
+            .filter_map(|table| {
+                let object = connection.driver.describe(table, deadline).ok()?;
+                let names: Vec<&str> = object["columns"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|column| column["name"].as_str())
+                    .collect();
+                (!names.is_empty()).then(|| format!("{table}: {}", names.join(", ")))
+            })
+            .collect()
     }
 
     // Best effort: when the catalog cannot be read, the error keeps its generic hint.
@@ -1294,25 +1345,6 @@ fn sql_dialect(backend: Backend) -> Option<guard::Dialect> {
         Backend::Postgres => Some(guard::Dialect::Postgres),
         Backend::Mysql => Some(guard::Dialect::Mysql),
         Backend::Mongo | Backend::Redis => None,
-    }
-}
-
-// The database does not name the table of a missing column, so the hint names the tables of the statement.
-fn with_column_tables(error: Error, backend: Backend, sql: &str) -> Error {
-    if error.hint.as_deref() != Some(driver::MISSING_COLUMN_HINT) {
-        return error;
-    }
-    let Some(dialect) = sql_dialect(backend) else {
-        return error;
-    };
-    let tables = guard::table_names(dialect, sql);
-    match tables.as_slice() {
-        [] => error,
-        [table] => error.with_hint(format!("stql describe {table}")),
-        _ => error.with_hint(format!(
-            "stql describe TABLE, where TABLE is one of: {}",
-            tables.join(", ")
-        )),
     }
 }
 

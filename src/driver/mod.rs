@@ -186,7 +186,7 @@ pub fn open(target: &str, read_only: bool, deadline: Instant) -> Result<Box<dyn 
 }
 
 pub fn take_query_param(target: &str, name: &str) -> Result<(String, Option<String>)> {
-    let mut url = url::Url::parse(target).map_err(connection_failed)?;
+    let mut url = url::Url::parse(target).map_err(invalid_url)?;
     let value = url
         .query_pairs()
         .filter(|(key, _)| key == name)
@@ -214,6 +214,12 @@ pub fn remaining(deadline: Instant) -> Result<Duration> {
         ));
     }
     Ok(left)
+}
+
+// Not a connection failure: no retry and no server check can fix the URL.
+pub fn invalid_url(error: impl std::fmt::Display) -> Error {
+    Error::invalid(format!("The database URL is not valid: {error}"))
+        .with_hint("fix the URL in the command, the variable, or the profile")
 }
 
 pub fn connection_failed(error: impl std::fmt::Display) -> Error {
